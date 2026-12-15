@@ -18,10 +18,11 @@ import numpy as np
 
 from des_audit._table import format_table
 from des_audit.estimators import (
-    BALANCE_TOLERANCE,
     MIN_ARM_ROWS_PER_BIN,
     Interval,
     balance_by_bin,
+    balance_is_off,
+    balance_se_by_bin,
     bin_edges,
     bin_index,
     bootstrap,
@@ -323,6 +324,7 @@ def calibration(
     idx_all = bin_index(scores[all_rows], edges)
     w_all = 1.0 / log.frame["propensity"].to_numpy(dtype=float)[all_rows]
     balance = {a: balance_by_bin(idx_all, action[all_rows] == a, w_all, k) for a in (log.control, treatment)}
+    balance_se = {a: balance_se_by_bin(idx_all, action[all_rows] == a, w_all, k) for a in (log.control, treatment)}
 
     rows = []
     for b in range(k):
@@ -345,13 +347,21 @@ def calibration(
                 flag,
             )
         )
-        off = [a for a, v in balance.items() if abs(v[b] - 1) > BALANCE_TOLERANCE]
-        if off:
-            warnings.append(
-                f"bin [{edges[b]:.2f}, {edges[b + 1]:.2f}]: weighted count of {off} is "
-                f"{', '.join(f'{balance[a][b]:.2f}' for a in off)} of the bin's rows, not about 1; "
-                "some shoppers there could not get that arm"
-            )
+        for a in balance:
+            if not balance_is_off(balance[a][b], balance_se[a][b]):
+                continue
+            where = f"bin [{edges[b]:.2f}, {edges[b + 1]:.2f}]: weighted count of '{a}' is {balance[a][b]:.2f}"
+            if balance[a][b] < 1:
+                warnings.append(
+                    f"{where} of the bin's rows, below 1 by more than sampling noise; some shoppers there "
+                    "could not get that arm, or its logged propensities are higher than how often it was given"
+                )
+            else:
+                warnings.append(
+                    f"{where} of the bin's rows, above 1 by more than sampling noise; the arm was given more "
+                    "often than its logged propensities say: check that the propensity logged is the "
+                    "probability of the offer made"
+                )
 
     contrast = None
     if k >= 2:

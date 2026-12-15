@@ -1,6 +1,11 @@
 """The command line."""
 
 import json
+import re
+import shlex
+from pathlib import Path
+
+import pytest
 
 from des_audit.cli import main
 
@@ -34,3 +39,17 @@ def test_power_prints(capsys):
     """power needs no log."""
     assert main(["power", "--delta", "0.02", "--rate", "0.17", "--high-share", "0.25"]) == 0
     assert "59,065" in capsys.readouterr().out
+
+
+ROOT = Path(__file__).resolve().parents[1]
+README_EXAMPLES = re.findall(
+    r"```text\n\$ (des-audit (\w+)[^\n]*)\n\n(.*?)\n```", (ROOT / "README.md").read_text(), re.S
+)
+
+
+@pytest.mark.parametrize("command,name,expected", README_EXAMPLES, ids=[name for _, name, _ in README_EXAMPLES])
+def test_readme_example_reproduces(command, name, expected, monkeypatch, capsys):
+    """Each example output in the README is what the command prints, run from the examples folder."""
+    monkeypatch.chdir(ROOT / "examples")
+    assert main(shlex.split(command)[1:]) == 0
+    assert capsys.readouterr().out.rstrip("\n") == expected

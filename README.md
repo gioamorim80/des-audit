@@ -39,7 +39,7 @@ One CSV or Parquet file, one row per decision:
 
 Randomization with logged propensities and a control arm is what makes this work. Without randomization the offer a shopper got depends on things that also move purchase, and no estimator can separate the two. Without the logged propensity there is nothing to reweight by. Without a control there is no "what would have happened with no offer". A policy that explores with the probabilities written down produces a usable log; a policy that always picks its favourite does not.
 
-The loader refuses an empty file, a missing required column, a missing value outside the `j_*` columns, a propensity outside (0, 1], an outcome other than 0 or 1, a reading outside [0, 1], a repeated `decision_id`, a single arm, or a control with no rows, and says which. A row missing a reading is dropped by the commands that use that reading, and both commands say how many they dropped (`calibration` per arm). If one arm misses the reading more often, the reading may have been taken after the offer, and the offer may have changed it.
+The loader refuses an empty file, a log with no `j_*` column, a missing required column, a missing value in a required or `ctx_*` column (or in the `--cluster` column, when one is named), a non-numeric value where a number is expected, a propensity outside (0, 1], an outcome other than 0 or 1, a reading outside [0, 1], a repeated `decision_id`, a single arm, or a control with no rows, and says which. A row missing a reading is dropped by the commands that use that reading: `calibration` reports the share dropped per arm, and `value` the count. If one arm misses the reading more often, the reading may have been taken after the offer, and the offer may have changed it.
 
 ## `calibration`: the offer's effect by reading
 
@@ -73,7 +73,7 @@ The command checks what would make those numbers wrong:
 
 - **Rows per arm.** Adjacent bins are merged until each holds at least 30 rows of each arm. A bin with 500 control rows and one treated row would otherwise get a confident interval that only reflects the control.
 - **Resamples that could not compute.** A bin's interval is withheld, with a flag, when its effect could not be computed in more than 1% of resamples.
-- **Positivity.** In a two-arm log, a row whose propensity is above 0.99 had (almost) no chance of the other arm, and the arms are then compared on different shoppers; the command warns. In any log it computes, per bin and arm, Σ (1/π) over the arm's rows divided by the bin's rows (in the `--json` output). With positivity that is about 1; the command warns when it is off by more than 0.1. With more than two arms the other arms' probabilities are not in the log, and this balance is the only check.
+- **Positivity.** In a two-arm log, a row whose propensity is above 0.99 had (almost) no chance of the other arm, and the arms are then compared on different shoppers; the command warns. In any log it computes, per bin and arm, Σ (1/π) over the arm's rows divided by the bin's rows (in the `--json` output). With positivity that is about 1, give or take sampling noise of about 1/√n in a bin of n coin-flip rows. The command warns when a count is off by more than 0.1 and by more than three standard errors of that noise. Below 1, some shoppers in the bin could not get the arm, or its logged propensities are too high. Above 1, the arm was given more often than its logged propensities say, which usually means the propensity logged is not the probability of the offer made. With more than two arms the other arms' probabilities are not in the log, and this balance is the only check.
 - **Small propensities.** A propensity below 0.01 (a weight above 100) is a warning: a few decisions carry the estimate and the intervals understate it.
 
 Equal-width bin edges are k / bins, so a reading of exactly 0.3 at `--bins 10` lands in [0.3, 0.4). `--bins 10` shows the shape of the effect across the reading; a reading that only tracks who buys shows a control rate that rises with the reading and an effect that does not.
@@ -103,7 +103,9 @@ The context-only policy is worth 9.39 (IPW) and 9.64 (DR) per decision.
 121 decisions missing a judgment in use were dropped.
 ```
 
-`calibration` found a clear difference in this log, and `value` cannot tell deciding with the readings from deciding without them. Both are right. The best possible policy in this store gains about $2 per decision over offering nothing, against a reward whose standard deviation is about $25, and a linear policy fit on 6,000 decisions captures only part of that gain. A difference in profit per decision is much harder to detect than a difference in a purchase rate between two bins; `power --sigma` says how much harder.
+The interval resamples the held-out decisions only. The split and the policies fit on it stay fixed, so the interval leaves out how much the answer moves with the split, and on this log it moves a lot. With seeds 0 to 5 (`--seed`) the DR difference is 0.16, 1.59, −0.15, 0.74, 0.53 and 0.55, and the intervals at seeds 1 and 2, [0.89, 2.30] and [−0.84, 0.49], do not overlap. Run it with several seeds and read the spread rather than one interval.
+
+`calibration`'s clear difference and `value`'s unsteady one do not contradict each other. The best possible policy in this store gains about $2 per decision over offering nothing, against a reward whose standard deviation is about $25, and a linear policy fit on 6,000 decisions captures only part of that gain. A difference in profit per decision is much harder to detect than a difference in a purchase rate between two bins; `power --sigma` says how much harder.
 
 ## `power`: decisions a test needs
 
@@ -112,7 +114,7 @@ des-audit power --delta 0.02 --rate 0.17 --high-share 0.25        # a difference
 des-audit power --delta 1 --sigma 25 [--arms 2]                   # a difference in mean profit per decision
 ```
 
-An estimate with standard error c/√n detects a true difference Δ with probability `power` in a two-sided test at level α when n = c² (z(1 − α/2) + z(power))² / Δ². For a difference in an offer's effect between the high and the low bin, with purchase rate p, a share h of decisions high and a share q treated, c² = p(1 − p) / (q(1 − q)) × (1/h + 1/(1 − h)). With p = 0.17, h = 0.25, q = 0.5 and Δ = 2 points that is 3.01 × 7.85 / 0.0004, about 59,100 chats. For a difference in mean profit between two arms with standard deviation σ, c² = 2σ² per arm. Halving Δ quadruples n.
+An estimate with standard error c/√n detects a true difference Δ with probability `power` in a two-sided test at level α when n = c² (z(1 − α/2) + z(power))² / Δ². For a difference in an offer's effect between the high and the low bin, with purchase rate p, a share h of decisions high and a share q treated, c² = p(1 − p) / (q(1 − q)) × (1/h + 1/(1 − h)). With p = 0.17, h = 0.25, q = 0.5 and Δ = 2 points that is 3.01 × 7.85 / 0.0004, about 59,100 chats. For a difference in mean profit between two arms with standard deviation σ, c² = 2σ² per arm. Halving Δ quadruples n. The formula assumes one purchase rate in all four cells, the same treated share in both bins, independent decisions and a normal approximation. Repeated shoppers or propensities that vary make its n too small; on a log you already have, `calibration`'s detectable difference is the figure to use.
 
 Every command prints a table, with its warnings on stderr, or one JSON object with `--json`. Exit codes: 0 done, 1 the log or a request was refused (the reason is on stderr), 2 usage.
 
