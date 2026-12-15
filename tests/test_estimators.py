@@ -4,6 +4,8 @@ import numpy as np
 import pytest
 
 from des_audit.estimators import (
+    balance_is_off,
+    balance_se_by_bin,
     bin_edges,
     bin_index,
     bootstrap,
@@ -96,3 +98,31 @@ def test_floor_warning_at_the_floor():
     """A smallest propensity of 0.005 is a weight of 200 and warns; 0.01 is at the floor and does not."""
     assert "weight 200" in floor_warning(np.array([0.005, 0.5]))
     assert floor_warning(np.array([0.01, 0.5])) is None
+
+
+@pytest.mark.parametrize(
+    "balance,se,off",
+    [
+        (1.05, 0.001, False),  # well measured but under the 0.1 floor
+        (1.09, 0.001, False),  # just under the floor
+        (1.11, 0.001, True),  # just over the floor
+        (1.20, 0.100, False),  # over 0.1 but within three standard errors
+        (1.20, 0.070, False),  # 0.2 is under 3 × 0.07 = 0.21
+        (1.20, 0.065, True),  # 0.2 is over 3 × 0.065 = 0.195
+        (1.20, 0.010, True),  # over both, above 1
+        (0.80, 0.010, True),  # over both, below 1
+        (float("nan"), 0.010, False),  # an empty bin has no count to judge
+    ],
+)
+def test_balance_is_off_needs_both_the_size_and_the_evidence(balance, se, off):
+    """A count is off only beyond 0.1 and beyond three standard errors; NaN is never off."""
+    assert balance_is_off(balance, se) is off
+
+
+def test_balance_standard_error_uses_w_times_w_minus_one():
+    """Eight rows in a bin, two of them in the arm at propensity 0.25 (weight 4): the standard error
+    is √(2 × 4 × 3) ÷ 8; a constant 0.5 would hide w(w − 1) versus w, so this log does not use it."""
+    bins = np.zeros(8, dtype=int)
+    in_arm = np.array([True, True, False, False, False, False, False, False])
+    se = balance_se_by_bin(bins, in_arm, np.full(8, 4.0), 1)
+    assert se[0] == pytest.approx(np.sqrt(24) / 8)

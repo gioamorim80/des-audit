@@ -11,6 +11,9 @@ import numpy as np
 MIN_ARM_ROWS_PER_BIN = 30
 FLOOR_PROPENSITY = 0.01
 BALANCE_TOLERANCE = 0.10
+# A weighted count is flagged only beyond this many standard errors of its own sampling noise too:
+# on a coin flip the count's sd is about 1/√n per bin, so a fixed 0.1 alone fires on clean small logs.
+BALANCE_Z = 3.0
 # A bin's interval is shown only if the statistic could be computed in nearly every resample;
 # otherwise the resamples that could compute it are a biased subset.
 MAX_UNESTIMABLE_SHARE = 0.01
@@ -98,12 +101,36 @@ def balance_by_bin(bins: np.ndarray, in_arm: np.ndarray, weight: np.ndarray, n_b
 
     With positivity it is about 1 for every arm: each row stands for 1/π rows like it. Well below
     1 means some shoppers in the bin could not get that arm (π of 0 for them), so the arm's rate
-    is estimated on a different population from the other arm's.
+    is estimated on a different population from the other arm's. Well above 1 means the arm was
+    given more often than its logged propensities say, which points at the propensity logged.
     """
     total = np.bincount(bins, minlength=n_bins)
     weighted = np.bincount(bins[in_arm], weights=weight[in_arm], minlength=n_bins)
     with np.errstate(invalid="ignore", divide="ignore"):
         return np.where(total > 0, weighted / total, np.nan)
+
+
+def balance_se_by_bin(bins: np.ndarray, in_arm: np.ndarray, weight: np.ndarray, n_bins: int) -> np.ndarray:
+    """Return the standard error of ``balance_by_bin`` when the logged propensities are right.
+
+    Each of the bin's n rows adds 1/π when it got the arm and 0 otherwise, with variance 1/π − 1,
+    so the count's variance is Σ (1/π − 1) ÷ n² over the bin's rows. Only the arm's own rows carry
+    its π, and weighting each by 1/π estimates that sum: Σ w (w − 1) ÷ n² over the arm's rows. On a
+    coin flip it is about 1/√n.
+    """
+    total = np.bincount(bins, minlength=n_bins)
+    spread = np.bincount(bins[in_arm], weights=(weight * (weight - 1.0))[in_arm], minlength=n_bins)
+    with np.errstate(invalid="ignore", divide="ignore"):
+        return np.where(total > 0, np.sqrt(spread) / total, np.nan)
+
+
+def balance_is_off(balance: float, se: float) -> bool:
+    """Return whether a weighted count is off from 1 by more than 0.1 and by more than three
+    standard errors, so that both the size and the evidence are there. NaN is never off."""
+    if not np.isfinite(balance):
+        return False
+    noise = BALANCE_Z * se if np.isfinite(se) else 0.0
+    return abs(balance - 1.0) > max(BALANCE_TOLERANCE, noise)
 
 
 def floor_warning(propensity: np.ndarray) -> str | None:
