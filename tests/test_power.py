@@ -1,5 +1,7 @@
 """Decisions a test needs."""
 
+from statistics import NormalDist
+
 import pytest
 
 from des_audit.power import effect_difference, mean_difference
@@ -42,3 +44,11 @@ def test_bad_inputs_are_refused(call):
     """Out-of-range inputs raise."""
     with pytest.raises(ValueError):
         call()
+
+
+def test_effect_difference_uses_the_treated_share():
+    """At a treated share of 0.2, n = p(1 − p)/(q(1 − q)) × (1/h + 1/(1 − h)) × (z sum)² / Δ²."""
+    z = NormalDist().inv_cdf(0.975) + NormalDist().inv_cdf(0.8)
+    c2 = 0.17 * 0.83 / (0.2 * 0.8) * (1 / 0.25 + 1 / 0.75)
+    assert effect_difference(0.02, 0.17, 0.25, treated_share=0.2).total == round(c2 * z**2 / 0.02**2)
+    assert effect_difference(0.02, 0.17, 0.25, treated_share=0.2).total != effect_difference(0.02, 0.17, 0.25).total

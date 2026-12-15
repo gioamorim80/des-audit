@@ -1,5 +1,7 @@
 """The offer's effect by bin of a judgment, on logs with a known truth."""
 
+from fractions import Fraction
+
 import numpy as np
 import pandas as pd
 import pytest
@@ -7,7 +9,7 @@ import pytest
 from des_audit.calibration import calibration
 from des_audit.log import validate
 
-from logs import two_arm_log
+from logs import hand_log, two_arm_log
 
 
 @pytest.fixture(scope="module")
@@ -103,3 +105,39 @@ def test_clusters_widen_the_interval_when_rows_repeat():
     width = lambda r: r.contrast.purchase.hi - r.contrast.purchase.lo  # noqa: E731
     assert width(clustered) > 1.4 * width(plain)
     assert clustered.contrast.se > 1.6 * plain.contrast.se
+
+
+def _f(fraction: Fraction) -> float:
+    """Return a hand-computed fraction as a float for comparison."""
+    return float(fraction)
+
+
+def test_varying_propensities_match_the_hand_computed_bins():
+    """On the 20-row hand log, with no merging, every per-bin number is the hand-computed
+    self-normalized IPW value, Σ (y/π) ÷ Σ (1/π) per cell. The plain mean would give a low-bin
+    control rate of 0.4, not 24/53."""
+    r = calibration(validate(hand_log()), "j_read", min_rows=0, resamples=50)
+    low, high = r.bins
+    assert low.control_rate.point == pytest.approx(_f(Fraction(24, 53)), rel=1e-12)
+    assert low.purchase_effect.point == pytest.approx(_f(Fraction(8, 1855)), rel=1e-9)
+    assert low.profit_effect.point == pytest.approx(_f(Fraction(-22964, 1855)), rel=1e-12)
+    assert high.control_rate.point == pytest.approx(_f(Fraction(5, 31)), rel=1e-12)
+    assert high.purchase_effect.point == pytest.approx(_f(Fraction(37, 62)), rel=1e-12)
+    assert high.profit_effect.point == pytest.approx(_f(Fraction(547, 31)), rel=1e-12)
+
+
+def test_hand_log_difference_is_last_minus_first():
+    """The high bin minus the low bin, in purchase and in profit, both positive on the hand log."""
+    r = calibration(validate(hand_log()), "j_read", min_rows=0, resamples=50)
+    assert r.contrast.purchase.point == pytest.approx(_f(Fraction(68139, 115010)), rel=1e-12)
+    assert r.contrast.profit.point == pytest.approx(_f(Fraction(1726569, 57505)), rel=1e-12)
+
+
+def test_hand_log_standard_error_and_decisions_needed():
+    """The hand log repeated 8 times clears the 30-row floor in both bins; its delta-method SE,
+    detectable difference and decisions needed are the hand-computed ones."""
+    r = calibration(validate(hand_log(8)), "j_read", resamples=50)
+    assert len(r.bins) == 2
+    assert r.contrast.se == pytest.approx(0.152837, abs=1e-6)
+    assert r.contrast.detectable == pytest.approx(0.428185, abs=1e-6)
+    assert r.contrast.decisions_needed == 84
